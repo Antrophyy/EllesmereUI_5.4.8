@@ -691,6 +691,53 @@ do
 		end
 	end
 
+	-- Blizzard's roll icon builds its tooltip again each frame but never
+	-- looks at the compare key: Shift pressed while hovering showed nothing
+	-- until the mouse left and came back. Show / hide the compare tooltips
+	-- when the key state changes.
+	local function CompareWanted()
+		if IsModifiedClick and IsModifiedClick("COMPAREITEMS") then
+			return true
+		end
+		if GetCVarBool then
+			local ok, v = pcall(GetCVarBool, "alwaysCompareItems")
+			return ok and v and true or false
+		end
+		return false
+	end
+
+	function LR.HookCompare(host)
+		if not host or host.euiCompareHooked or not host.HookScript then
+			return
+		end
+		host.euiCompareHooked = true
+		host:HookScript("OnEnter", function(self)
+			self.euiCompare = CompareWanted()
+		end)
+		host:HookScript("OnUpdate", function(self)
+			if not GameTooltip:IsOwned(self) then
+				return
+			end
+			local want = CompareWanted()
+			if want == self.euiCompare then
+				return
+			end
+			self.euiCompare = want
+			if want then
+				if GameTooltip_ShowCompareItem then
+					pcall(GameTooltip_ShowCompareItem, GameTooltip)
+				end
+			else
+				for i = 1, 3 do
+					local t = _G["ShoppingTooltip" .. i]
+					if t and t:IsShown() then
+						t:Hide()
+					end
+				end
+			end
+		end)
+	end
+
 	function LR.Apply()
 		-- ElvUI's own roll bars replace Blizzard's popups.
 		if K.ElvPrivate("general", "lootRoll") then
@@ -699,6 +746,7 @@ do
 		for i = 1, (NUM_GROUP_LOOT_FRAMES or 4) do
 			local f = _G["GroupLootFrame" .. i]
 			if f then
+				LR.HookCompare(K.F(f, "IconFrame"))
 				WSkin.HookShow(f, function()
 					LR.SkinRollFrame(f)
 				end)
