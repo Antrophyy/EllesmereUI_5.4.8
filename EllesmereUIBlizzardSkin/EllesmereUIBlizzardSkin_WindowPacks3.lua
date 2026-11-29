@@ -715,7 +715,7 @@ do
 			self.euiCompare = CompareWanted()
 		end)
 		host:HookScript("OnUpdate", function(self)
-			if not GameTooltip:IsOwned(self) then
+			if not GameTooltip:IsOwned(self) or not GameTooltip:IsVisible() then
 				return
 			end
 			local want = CompareWanted()
@@ -725,7 +725,7 @@ do
 			self.euiCompare = want
 			if want then
 				if GameTooltip_ShowCompareItem then
-					pcall(GameTooltip_ShowCompareItem, GameTooltip)
+					pcall(GameTooltip_ShowCompareItem, GameTooltip, 1)
 				end
 			else
 				for i = 1, 3 do
