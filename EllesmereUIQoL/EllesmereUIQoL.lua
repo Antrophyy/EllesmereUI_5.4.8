@@ -57,7 +57,7 @@ local DEFAULT_ON = {
 	autoRepair = true, autoSellJunk = true, autoRepairGuild = true,
 	autoGossipShiftSkip = true, autoGossipDisableInstance = true,
 	hideScreenshotStatus = true, repairWarning = true, bonusRollOnly = true,
-	suppressErrors = true,
+	suppressErrors = true, charmCoinsTimelessOnly = true,
 }
 function Q.On(key)
 	local v = R()[key]
@@ -1223,6 +1223,7 @@ local RESET_ROOT = {
 	"combatAlertEnterUseClassColor", "combatAlertLeaveUseClassColor",
 	"targetDistanceEnabled", "targetDistanceFormat", "targetDistanceAlign",
 	"targetDistanceTextSize", "targetDistancePos", "targetDistanceStrata",
+	"charmCoinsEnabled", "charmCoinsTextSize", "charmCoinsPos", "charmCoinsTimelessOnly",
 	"hideTransforms", "hideTransformItems",
 	"potionAlertEnabled", "potionAlertTextSize", "potionAlertText", "potionAlertColor", "potionAlertUseClassColor",
 	"talentAlertEnabled", "talentAlertTextSize", "talentAlertText", "talentAlertColor", "talentAlertUseClassColor",

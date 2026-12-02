@@ -505,6 +505,16 @@ local function BuildExtras(p)
 		  labelFn = function() return STRATA_LABEL(DB().targetDistanceStrata or "HIGH") end,
 		  set = Set("targetDistanceStrata") },
 	}, { disabled = tdOff, disabledTip = "Enable Target Distance (Range) Text first." })
+
+	-- Bonus Coins Text (Lesser Charm of Good Fortune: 3 coins per 50 charms)
+	local function ccOff() return not On("charmCoinsEnabled") end
+	p:Toggle("Bonus Coins Text", "Shows how many bonus roll coins your Lesser Charms of Good Fortune give (3 coins for each 50 charms) as movable on-screen text. Use Unlock Mode to position it.",
+		Get("charmCoinsEnabled"), Set("charmCoinsEnabled"))
+	p:Cog("Bonus Coins Settings", {
+		{ type = "slider", label = "Text Size", min = 10, max = 48, step = 1,
+		  get = function() return DB().charmCoinsTextSize or 14 end, set = Set("charmCoinsTextSize") },
+		{ type = "toggle", label = "Show Only On Timeless Isle", get = Get("charmCoinsTimelessOnly"), set = Set("charmCoinsTimelessOnly") },
+	}, { disabled = ccOff, disabledTip = "Enable Bonus Coins Text first." })
 end
 
 ---------------------------------------------------------------------------

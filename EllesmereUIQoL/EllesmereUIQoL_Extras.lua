@@ -793,6 +793,119 @@ function Q.ApplyTargetDistance()
 end
 
 ---------------------------------------------------------------------------
+-- Bonus Coins Text (charmCoinsEnabled, charmCoinsTextSize, charmCoinsPos):
+-- Lesser Charm of Good Fortune (currency 738) gives 3 bonus roll coins for
+-- each 50 charms, one trade per week. Movable on-screen text, positioned in Unlock Mode.
+---------------------------------------------------------------------------
+local CC_DEFAULT_POS = { point = "CENTER", relPoint = "CENTER", x = 0, y = -200 }
+local CHARM_CURRENCY_ID = 738
+local TIMELESS_ISLE_MAP_ID = 951
+-- Locale-safe: compare the zone name with the map name of the Timeless Isle.
+local function OnTimelessIsle()
+	local isle = GetMapNameByID and GetMapNameByID(TIMELESS_ISLE_MAP_ID)
+	return isle ~= nil and GetRealZoneText() == isle
+end
+-- Weekly "Warforged Seals" quest at the Shrine (50 charms -> 3 seals):
+-- Horde 33133, Alliance 33134 (warcraft.wiki.gg).
+local CHARM_WEEKLY_QUESTS = { 33133, 33134 }
+local function CharmWeeklyDone()
+	if not IsQuestFlaggedCompleted then return false end
+	for i = 1, #CHARM_WEEKLY_QUESTS do
+		if IsQuestFlaggedCompleted(CHARM_WEEKLY_QUESTS[i]) then return true end
+	end
+	return false
+end
+local ccFrame, ccDriver
+-- Table: labels in the left column, values right-aligned in the right column.
+local function CharmCoinsText()
+	local _, charms = GetCurrencyInfo(CHARM_CURRENCY_ID)
+	charms = charms or 0
+	-- One trade (50 charms -> 3 coins) per week.
+	local weeks = floor(charms / 50)
+	return format("%d\n%d\n%d", charms, weeks * 3, weeks)
+end
+local function ApplyCCFrame()
+	if not ccFrame then return end
+	local root = R()
+	local size = root.charmCoinsTextSize or 14
+	ccFrame.text:SetFont(Q.Font(), size, Q.OutlineForced())
+	ccFrame.labels:SetFont(Q.Font(), size, Q.OutlineForced())
+	ccFrame.status:SetFont(Q.Font(), size, Q.OutlineForced())
+	-- Status row, a spacer of half a line, then the 3-row table.
+	ccFrame:SetSize(size * 12, size * 4.5 + 14)
+	if UnlockActive() then return end
+	PlaceFrom(ccFrame, root.charmCoinsPos, CC_DEFAULT_POS)
+end
+local function CreateCCFrame()
+	if ccFrame then return end
+	ccFrame = CreateFrame("Frame", nil, UIParent)
+	ccFrame:SetSize(120, 24)
+	ccFrame:SetFrameStrata("MEDIUM")
+	ccFrame:EnableMouse(false)
+	ccFrame.labels = ccFrame:CreateFontString(nil, "OVERLAY")
+	ccFrame.labels:SetFont(Q.Font(), 14, Q.OutlineForced())
+	ccFrame.labels:SetPoint("BOTTOMLEFT", ccFrame, "BOTTOMLEFT", 4, 4)
+	ccFrame.labels:SetJustifyH("LEFT")
+	ccFrame.labels:SetTextColor(0.67, 0.67, 0.67)
+	ccFrame.labels:SetText("Charms:\nBonus Coins:\nWeeks:")
+	ccFrame.text = ccFrame:CreateFontString(nil, "OVERLAY")
+	ccFrame.text:SetFont(Q.Font(), 14, Q.OutlineForced())
+	ccFrame.text:SetPoint("BOTTOMRIGHT", ccFrame, "BOTTOMRIGHT", -4, 4)
+	ccFrame.text:SetJustifyH("RIGHT")
+	ccFrame.text:SetTextColor(1, 1, 1)
+	ccFrame.status = ccFrame:CreateFontString(nil, "OVERLAY")
+	ccFrame.status:SetFont(Q.Font(), 14, Q.OutlineForced())
+	ccFrame.status:SetPoint("TOP", ccFrame, "TOP", 0, -4)
+	ccFrame.status:SetJustifyH("CENTER")
+	ccFrame.status:SetTextColor(0.30, 0.95, 0.40)
+	ccFrame:Hide()
+	ApplyCCFrame()
+end
+local function CCUpdate()
+	if not R().charmCoinsEnabled then
+		if ccFrame then ccFrame:Hide() end
+		return
+	end
+	local unlock = UnlockActive()
+	-- The table obeys "Show Only On Timeless Isle"; the quest row shows
+	-- everywhere except raids, but only with 50+ charms and the weekly quest not done.
+	local showTable = unlock or not Q.On("charmCoinsTimelessOnly") or OnTimelessIsle()
+	local _, charms = GetCurrencyInfo(CHARM_CURRENCY_ID)
+	local _, instanceType = IsInInstance()
+	local showStatus = (charms or 0) >= 50 and instanceType ~= "raid" and not CharmWeeklyDone()
+	if not showTable and not showStatus then
+		if ccFrame then ccFrame:Hide() end
+		return
+	end
+	CreateCCFrame()
+	ccFrame.text:SetText(CharmCoinsText())
+	if showTable then
+		ccFrame.text:Show(); ccFrame.labels:Show()
+	else
+		ccFrame.text:Hide(); ccFrame.labels:Hide()
+	end
+	ccFrame.status:SetText(showStatus and "Weekly Quest Available" or "")
+	ccFrame:Show()
+end
+function Q.ApplyCharmCoins()
+	if R().charmCoinsEnabled then
+		if not ccDriver then
+			ccDriver = CreateFrame("Frame")
+			ccDriver:SetScript("OnEvent", CCUpdate)
+		end
+		ccDriver:RegisterEvent("CURRENCY_DISPLAY_UPDATE")
+		ccDriver:RegisterEvent("PLAYER_ENTERING_WORLD")
+		ccDriver:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+		ccDriver:RegisterEvent("QUEST_LOG_UPDATE")
+		CreateCCFrame()
+		ApplyCCFrame()
+	elseif ccDriver then
+		ccDriver:UnregisterAllEvents()
+	end
+	CCUpdate()
+end
+
+---------------------------------------------------------------------------
 -- Character Crosshair (crosshair* keys of the cursor settings,
 -- EllesmereUIQoLDB.cursor, like retail's cursor profile)
 ---------------------------------------------------------------------------
@@ -1457,6 +1570,11 @@ AddUnlock(PosElement("EUI_TargetDistance", "Target Distance", 722,
 	function() CreateDistFrame(); DistTick(); return distFrame end,
 	function() local s = R().targetDistanceTextSize or 18; return s * 5, s + 10 end,
 	"targetDistancePos", TD_DEFAULT_POS, function() ApplyDistFrame(); DistTick() end, true))
+AddUnlock(PosElement("EUI_CharmCoins", "Bonus Coins", 723,
+	function() return not R().charmCoinsEnabled end,
+	function() CreateCCFrame(); CCUpdate(); return ccFrame end,
+	function() local s = R().charmCoinsTextSize or 14; return s * 12, s * 4.5 + 14 end,
+	"charmCoinsPos", CC_DEFAULT_POS, function() ApplyCCFrame(); CCUpdate() end, true))
 
 Q.unlockElements = unlockElements
 function Q.RegisterUnlock(list)
@@ -1477,6 +1595,7 @@ tinsert(Q.applies, function()
 	Q.ApplyRightClick()
 	Q.ApplyRested()
 	Q.ApplyTargetDistance()
+	Q.ApplyCharmCoins()
 	Q.ApplyCrosshair()
 	Q.ApplyCombatAlert()
 	Q.ApplyPotionAlert()
