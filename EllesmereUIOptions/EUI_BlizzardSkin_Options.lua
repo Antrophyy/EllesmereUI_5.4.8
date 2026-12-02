@@ -285,6 +285,7 @@ local CHARACTER_SHEET_PAGE = {
 		local CURRENCIES = {
 			{ key = "showValor", text = "Valor" },
 			{ key = "showJustice", text = "Justice" },
+			{ key = "showCharmCoins", text = "Bonus Coins (from charms)" },
 		}
 		p:MultiSelect("Currencies", "The points shown in the Currencies section (in place of the retail crests).",
 			function() return KeyItems(CURRENCIES) end,

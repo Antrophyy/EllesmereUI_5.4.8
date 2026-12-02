@@ -125,6 +125,7 @@ local function Defaults()
 		showMana = false,
 		showValor = true,
 		showJustice = true,
+		showCharmCoins = true,
 		secondaryText = "pct", -- pct / value / both
 		secondaryHighlights = false,
 		blizzColors = true,
@@ -1342,6 +1343,10 @@ local function SectionDefs()
 			stats = {
 				{ name = "Valor", currencyID = 396, showKey = "showValor", func = function() return CurrencyAmount(396) end },
 				{ name = "Justice", currencyID = 395, showKey = "showJustice", func = function() return CurrencyAmount(395) end },
+				-- Lesser Charm of Good Fortune (currency 738): 3 bonus roll coins per 50 charms.
+				-- No new file-level locals here: the main chunk is at the 200-local limit.
+				{ name = "Bonus Coins", charms = 738, showKey = "showCharmCoins",
+					func = function() return floor(CurrencyAmount(738) / 50) * 3 end },
 			},
 		},
 		{
@@ -1466,6 +1471,12 @@ local function StatTooltip(owner, section, stat, titleFS)
 
 	if stat.currencyID then
 		CurrencyTooltip(stat, r, g, b)
+	elseif stat.charms then
+		local charms = CurrencyAmount(stat.charms)
+		GameTooltip:AddLine("Bonus Roll Coins " .. value, r, g, b, true)
+		GameTooltip:AddLine((GetCurrencyInfo(stat.charms) or "Lesser Charm of Good Fortune") .. ": " .. charms, 1, 1, 1, true)
+		GameTooltip:AddLine("3 coins for each 50 charms.", 1, 1, 1, true)
+		GameTooltip:AddLine(format("|cff888888%d more charms for the next 3 coins.|r", 50 - charms % 50), 1, 1, 1, true)
 	elseif stat.rawFunc then
 		GameTooltip:AddLine(format("%s %.2f%% (%d rating)", name, value, stat.rawFunc()), r, g, b, true)
 		GameTooltip:AddLine(SecondaryDescription(name, value), 1, 1, 1, true)
