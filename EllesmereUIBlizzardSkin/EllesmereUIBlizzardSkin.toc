@@ -13,6 +13,7 @@ EllesmereUIBlizzardSkin.lua
 EllesmereUIBlizzardSkin_WindowEngine.lua
 # Character sheet
 EllesmereUIBlizzardSkin_CharacterSheet.lua
+EllesmereUIBlizzardSkin_SpecGear.lua
 # Tooltips, context menus, static popups, game menu, queue popups
 EllesmereUIBlizzardSkin_Tooltips.lua
 # Blizzard HUD: tooltip / mirror timer / status bars
