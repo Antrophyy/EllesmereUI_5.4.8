@@ -10,8 +10,14 @@
 --  whispered BTR answer is picked up so the time follows the raid.
 --  Saved per character in EllesmereUIQoLBreakTimer (not part of profiles).
 --
---  Break Timer text: while the DBM break bar runs, a movable "Break 4:32"
---  text shows on screen (in or out of combat). Settings: Raid Tools tab,
+--  Exorsus Raid Tools: "/rt afk <min>" sends no DBM break. It sends a BigWigs
+--  "T:BWCustomBar <sec> Break" addon message (and a DBM pizza bar "Break").
+--  That message is read here, so the break text also counts an ExRT break.
+--  ExRT cancels with "<0> Break"; then the text stops and the stuck DBM
+--  pizza bar is removed.
+--
+--  Break Timer text: while the DBM break bar (or an ExRT break) runs, a
+--  movable "Break 4:32" text shows on screen (in or out of combat). Settings: Raid Tools tab,
 --  EllesmereUIQoLDB.breakTimer; position in Unlock Mode.
 -------------------------------------------------------------------------------
 local addonName = ...
@@ -23,6 +29,20 @@ local RESTORE_DELAY = 1   -- seconds after login (DBM loads its bar options firs
 local BTR_WINDOW = 30     -- seconds after login a whispered BTR is accepted
 
 local loginAt
+local exrtEnd, exrtTotal  -- ExRT break: GetTime() when it ends, full length
+
+-- ExRT break names (L.timerafk): enUS, ruRU, other clients (missing key).
+local EXRT_BREAK = { ["Break"] = true, ["Перерыв"] = true, ["timerafk"] = true }
+
+local function ExrtLeft()
+	if not exrtEnd then return nil end
+	local left = exrtEnd - GetTime()
+	if left <= 0 then
+		exrtEnd, exrtTotal = nil, nil
+		return nil
+	end
+	return left
+end
 
 local function BreakId()
 	return DBM and DBM.Bars and DBM_CORE_TIMER_BREAK
@@ -59,6 +79,11 @@ local function Save()
 			endAt = time() + bar.timer,
 			total = bar.totalTime or bar.timer,
 		}
+		return
+	end
+	local left = ExrtLeft()
+	if left then
+		EllesmereUIQoLBreakTimer = { endAt = time() + left, total = exrtTotal or left, exrt = true }
 	end
 end
 
@@ -69,7 +94,11 @@ local function Restore()
 	if not IsInGroup() then return end
 	local left = s.endAt - time()
 	if left < 2 then return end
-	ShowBreak(left, s.total)
+	if s.exrt or not BreakId() then
+		exrtEnd, exrtTotal = GetTime() + left, math.max(s.total or left, left)
+	else
+		ShowBreak(left, s.total)
+	end
 	if Q and Q.Print then
 		Q.Print(("Break timer restored (%d:%02d left)."):format(math.floor(left / 60), math.floor(left % 60)))
 	end
@@ -84,6 +113,26 @@ delay:SetScript("OnUpdate", function(self, elapsed)
 		Restore()
 	end
 end)
+
+-- ExRT break start / cancel (BigWigs custom bar message from ExRT).
+local function OnExrtBar(msg, sender)
+	local sec, name = msg:match("^T:BWCustomBar (%d+) (.+)$")
+	sec = tonumber(sec)
+	if not sec or not EXRT_BREAK[name] then return end
+	local me = UnitName("player")
+	local who = sender and (Ambiguate and Ambiguate(sender, "none") or sender:match("^[^-]+"))
+	if who ~= me and not InGroup(sender) then return end
+	if sec < 2 then
+		exrtEnd, exrtTotal = nil, nil
+		-- ExRT cannot stop the DBM pizza bar it made; stop it here.
+		if DBM and DBM.Bars and DBM.Bars.GetBar and DBM.Bars:GetBar(name) then
+			DBM.Bars:CancelBar(name)
+		end
+		return
+	end
+	if IsEncounterInProgress and IsEncounterInProgress() then return end
+	exrtEnd, exrtTotal = GetTime() + sec, sec
+end
 
 local f = CreateFrame("Frame")
 f:RegisterEvent("PLAYER_LOGIN")
@@ -101,6 +150,8 @@ f:SetScript("OnEvent", function(self, event, prefix, msg, channel, sender)
 		local cmd, left = strsplit("\t", msg)
 		left = tonumber(left)
 		if cmd == "BTR" and left then ShowBreak(left) end
+	elseif prefix == "BigWigs" and msg then
+		OnExrtBar(msg, sender)
 	end
 end)
 
@@ -231,6 +282,7 @@ local function Tick()
 	local id = BreakId()
 	local bar = id and DBM.Bars:GetBar(id)
 	local left = bar and bar.timer
+	if not (left and left > 0) then left = ExrtLeft() end
 	if not Get("enabled") then
 		if display and not ns._unlockActive then display:Hide() end
 		lastLeft = nil
