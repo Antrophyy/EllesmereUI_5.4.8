@@ -72,7 +72,7 @@ end
 ---------------------------------------------------------------------------
 -- Change notifications: E.Listen(fn) -> fn(what), what = "start" | "stop" |
 -- "reset" (all data) | "overall" (Overall cleared) | "removed" (old fights dropped) |
--- "death" (a group player died) | "sync" (numbers raised by the group sync)
+-- "death" (a group player died)
 ---------------------------------------------------------------------------
 local listeners = {}
 function E.Listen(fn) listeners[#listeners + 1] = fn end
@@ -88,17 +88,11 @@ end
 ---------------------------------------------------------------------------
 local unitOf, petOwner, specOf = {}, {}, {}
 local playerGUID
-local byShortGUID = {} -- group sync: GUID without "0x" and leading zeros -> GUID
-
-local function ShortGUID(guid)
-	return (guid:gsub("^0[xX]", ""):gsub("^0+", ""))
-end
 
 local function ScanUnit(unit)
 	local guid = UnitGUID(unit)
 	if not guid then return end
 	unitOf[guid] = unit
-	byShortGUID[ShortGUID(guid)] = guid
 	local pet = UnitGUID(unit .. "pet")
 	if pet then petOwner[pet] = guid end
 	if unit == "player" then
@@ -113,7 +107,6 @@ end
 
 local function ScanRoster()
 	wipe(unitOf)
-	wipe(byShortGUID)
 	playerGUID = UnitGUID("player")
 	ScanUnit("player")
 	local n = GetNumGroupMembers and GetNumGroupMembers() or 0
@@ -182,9 +175,7 @@ local function Actor(seg, guid, name, flags)
 	return seg.actors[guid] or NewActor(seg, guid, name, flags)
 end
 
--- Duration in seconds (a fight in progress counts up to now). A finished
--- fight lasts as long as the longest length the group reported for it
--- (groupLength, see group sync), so everyone's DPS is the same.
+-- Duration in seconds (a fight in progress counts up to now).
 function E.Duration(seg)
 	if not seg then return 0 end
 	if seg.isOverall then
@@ -193,12 +184,8 @@ function E.Duration(seg)
 		return d
 	end
 	if not seg.finish then return GetTime() - seg.start end
-	return max(seg.finish - seg.start, seg.groupLength or 0)
+	return seg.finish - seg.start
 end
-
--- The Overall a finished fight's length was added to (a later, longer
--- length from the group adds the difference there too).
-local countedIn = setmetatable({}, { __mode = "k" })
 
 local function BiggestEnemy(seg)
 	local best, amount = nil, 0
@@ -286,7 +273,6 @@ local function StopFight()
 		if #list == 0 then shields[guid] = nil end
 	end
 	overall.duration = (overall.duration or 0) + E.Duration(seg)
-	countedIn[seg] = overall
 	if not seg.name then seg.name = BiggestEnemy(seg) or "Combat" end
 	if seg.boss and not seg.result then
 		seg.result = (seg.bossHP and seg.bossHP <= 0) and "kill" or "wipe"
@@ -652,23 +638,12 @@ end
 
 local DEATH_JOIN = 5 -- seconds after a fight ended that a death still belongs to it
 local diedAt = {} -- guid -> time of the last recorded death (UNIT_DIED and PLAYER_DEAD both report yours)
-local lastDeath = {} -- guid -> that death
-local SendDeath -- forward (group sync below)
 
--- Records a death of a group player. synced: reported by another EllesmereUI
--- user (events = their killing blow only); a death seen here afterwards
--- replaces those events with the full recap.
-local function AddDeath(dstGUID, dstName, events, synced)
+-- Records a death of a group player.
+local function AddDeath(dstGUID, dstName, events)
 	local unit = unitOf[dstGUID]
 	local now = GetTime()
-	if diedAt[dstGUID] and now - diedAt[dstGUID] < DEATH_JOIN then
-		local known = lastDeath[dstGUID]
-		if not synced and known and known.synced then
-			known.events, known.synced = events, nil
-			Fire("death")
-		end
-		return
-	end
+	if diedAt[dstGUID] and now - diedAt[dstGUID] < DEATH_JOIN then return end
 	diedAt[dstGUID] = now
 	local seg = current
 	if not seg and lastStopped and now - lastStopped.finish <= DEATH_JOIN then
@@ -681,14 +656,12 @@ local function AddDeath(dstGUID, dstName, events, synced)
 		local _
 		_, class = UnitClass(unit)
 	end
-	local death = { name = dstName, class = class, at = now, events = events, synced = synced or nil }
-	lastDeath[dstGUID] = death
+	local death = { name = dstName, class = class, at = now, events = events }
 	if seg then
 		death.time = now - seg.start
 		tinsert(seg.deaths, death)
 	end
 	overall.deaths[#overall.deaths + 1] = death
-	if not synced then SendDeath(dstGUID, events) end
 	Fire("death")
 end
 
@@ -779,404 +752,6 @@ function E.OnCombatLog(_, event, _, sG, sN, sF, _, dG, dN, dF, _, ...)
 	local h = H[event]
 	if h then h(sG, sN, sF or 0, dG, dN, dF or 0, ...) end
 end
-
----------------------------------------------------------------------------
--- Group sync: EllesmereUI users in the group share their numbers of the
--- fight in progress about every 10 seconds, once when it ends and in full
--- when a boss encounter ends, so a
--- player teleported away or out of combat log range still sees everyone's
--- real damage, healing, damage taken, interrupts, dispels, active time
--- and the damage taken by each enemy.
--- For each player and number the higher value wins; what a sync adds shows
--- in the breakdown as "Synced from group". Deaths are shared as they
--- happen: one you missed is added with the killing blow as its recap, and
--- replaced by the full recap if you see the death yourself.
---   totals: "T\t<fight seconds>:<since start>\t<guid>,<n1>,...,<n7>;<guid>,..." (base 36)
---   enemies: "E\t<fight seconds>:<since start>\t<guid>,<taken>,<name>;<guid>,..."
--- <since start> is taken when the message goes out, so the receiver knows
--- when the sender's fight began: numbers only join the fight here that
--- started at the same moment and lasted about as long. (Matching by length
--- alone let a late message of one fight raise another, short one, and the
--- raised numbers then spread to the whole group.)
---   length: "L\t<fight seconds>:<since start>\t<fight length in tenths>", sent
---           when the fight ended: every meter uses the longest length the
---           group reported, so DPS is the same for everyone (each client
---           starts and ends a fight at a slightly different moment).
---   death:  "D\t<guid>\t<spell>\t<amount>\t<overkill>\t<instakill 0/1>\t<source>"
--- Messages stay under 255 bytes and go out one per half second; only the
--- 10 enemies that took the most new damage go in a round, and a round waits
--- while the last one is still being sent.
----------------------------------------------------------------------------
-local SYNC_PREFIX = "EUIDM3" -- 3: fight lengths are shared (older installs are ignored)
-local SYNC_INTERVAL = 10
-local SYNC_MAX_LEN = 240
-local SYNC_ALIGN = 15 -- fights whose lengths differ more than this are not the same fight
-local SYNC_START = 8 -- fights whose starts differ more than this are not the same fight
-local SYNC_RECENT = 10 -- seconds after a fight ended that its encounter end still sends it
-local SYNC_BACK = 3 -- finished fights that late numbers can still join
-local SYNC_HEAD = 16 -- room kept for the header, written when the message goes out
-local SYNC_ID = "Synced from group"
-local SYNC_ENEMIES = 10 -- enemies per round
-local SYNC_FIELDS = { "damage", "healing", "taken", "interrupts", "dispels", "dmgActive", "healActive" }
-local SYNC_LIST = { damage = "dmgSpells", healing = "healSpells", interrupts = "intSpells", dispels = "dispSpells" }
-
-local function SyncOn() return Cfg("groupSync", true) ~= false end
-
-local function SyncChannel()
-	if LE_PARTY_CATEGORY_INSTANCE and IsInGroup and IsInGroup(LE_PARTY_CATEGORY_INSTANCE)
-		and not IsInGroup(LE_PARTY_CATEGORY_HOME) then
-		return "INSTANCE_CHAT"
-	end
-	if IsInRaid and IsInRaid() then return "RAID" end
-	if IsInGroup and IsInGroup() then return "PARTY" end
-	return nil
-end
-
-local outbox = {} -- { text, channel, prio, kind, seg }, sent one per tick
-local function Queue(text, prio, kind, seg)
-	local channel = SyncChannel()
-	if not channel then return end
-	outbox[#outbox + 1] = { text, channel, prio, kind, seg }
-end
-
--- Totals still waiting to go out.
-local function Sending()
-	for i = 1, #outbox do
-		if outbox[i][3] == "BULK" then return true end
-	end
-	return false
-end
-
-local B36 -- forward
-
-local function Flush()
-	local m = tremove(outbox, 1)
-	if not m then return end
-	if m[5] then
-		-- Fight length and time since its start, as of now.
-		local seg = m[5]
-		m[1] = m[4] .. "\t" .. B36(E.Duration(seg)) .. ":" .. B36(GetTime() - seg.start) .. "\t" .. m[1]
-	end
-	local ctl = _G.ChatThrottleLib
-	if ctl and ctl.SendAddonMessage then
-		ctl:SendAddonMessage(m[3], SYNC_PREFIX, m[1], m[2])
-	elseif SendAddonMessage then
-		SendAddonMessage(SYNC_PREFIX, m[1], m[2])
-	end
-end
-
-B36 = function(n)
-	n = floor(n or 0)
-	if n <= 0 then return "" end
-	local digits, out = "0123456789abcdefghijklmnopqrstuvwxyz", ""
-	while n > 0 do
-		local d = n % 36
-		out = digits:sub(d + 1, d + 1) .. out
-		n = (n - d) / 36
-	end
-	return out
-end
-
--- Values of a fight last sent or learnt from the group, per fight and
--- player: only numbers that grew since are sent again.
-local knownOf = setmetatable({}, { __mode = "k" })
-local function Known(seg)
-	local k = knownOf[seg]
-	if not k then
-		k = {}
-		knownOf[seg] = k
-	end
-	return k
-end
-
--- Fights recorded since the addon loaded: only those take numbers from the
--- group (a fight restored from the last session has another clock).
-local live = setmetatable({}, { __mode = "k" })
-
--- Entries joined into messages of at most SYNC_MAX_LEN bytes; the header
--- (fight length and start) is added when each one goes out.
-local function Packer(kind, seg)
-	local text, n = "", 0
-	return function(entry)
-		if not entry then
-			if n > 0 then Queue(text, "BULK", kind, seg) end
-			return
-		end
-		if n > 0 and SYNC_HEAD + #text + 1 + #entry > SYNC_MAX_LEN then
-			Queue(text, "BULK", kind, seg)
-			text, n = "", 0
-		end
-		text = text .. (n > 0 and ";" or "") .. entry
-		n = n + 1
-	end
-end
-
--- Enemy GUIDs travel without "0x"; names lose the separators.
-local function SendEnemies(seg, full)
-	local known = Known(seg)
-	local grown = {}
-	for guid, a in pairs(seg.actors) do
-		if a.enemy and type(guid) == "string" and guid:find("^0x") then
-			local k = not full and known[guid]
-			local v = floor(a.taken or 0)
-			if v > (k and k.taken or 0) then grown[#grown + 1] = { guid = guid, a = a, v = v, gain = v - (k and k.taken or 0) } end
-		end
-	end
-	-- Big pulls: the enemies that took the most new damage; the rest go in a later round.
-	table.sort(grown, function(x, y) return x.gain > y.gain end)
-	local add = Packer("E", seg)
-	for i = 1, min(#grown, SYNC_ENEMIES) do
-		local e = grown[i]
-		known[e.guid] = known[e.guid] or {}
-		known[e.guid].taken = e.v
-		add(e.guid:sub(3) .. "," .. B36(e.v) .. "," .. (e.a.name or ""):gsub("[,;\t|]", ""):sub(1, 40))
-	end
-	add()
-end
-
--- full: every number, not only the ones that grew (boss encounter end, so a
--- lost message is made up for).
-local function SendTotals(seg, full)
-	if not seg or not SyncOn() or not SyncChannel() then return end
-	local known = Known(seg)
-	local add = Packer("T", seg)
-	for guid, a in pairs(seg.actors) do
-		if a.group and unitOf[guid] then
-			local k = known[guid]
-			if not k then
-				k = {}
-				known[guid] = k
-			end
-			local changed = false
-			local parts = { ShortGUID(guid) }
-			for i, f in ipairs(SYNC_FIELDS) do
-				local v = floor(a[f] or 0)
-				if v > (k[f] or 0) then
-					changed = true
-					k[f] = v
-				end
-				parts[i + 1] = B36(v)
-			end
-			if changed or (full and #table.concat(parts) > #parts[1]) then
-				add((table.concat(parts, ","):gsub(",+$", "")))
-			end
-		end
-	end
-	add()
-	SendEnemies(seg, full)
-	-- The fight's own length, once it ended.
-	if seg.finish then Queue(B36((seg.finish - seg.start) * 10), "BULK", "L", seg) end
-end
-
--- The fight synced numbers belong to: of the one in progress and the last
--- few that ended (the sender's final totals can arrive after the fight
--- ended here, or after the next one started), the one that started when
--- the sender's did and lasted about as long. nil when none did: then the
--- numbers are of a fight not recorded here and are dropped.
-local function SyncTarget(seconds, since)
-	local start = GetTime() - since
-	local best, off
-	local function Try(seg)
-		if not seg or not live[seg] then return end
-		local d = math.abs(seg.start - start)
-		if d <= SYNC_START and math.abs(E.Duration(seg) - seconds) <= SYNC_ALIGN and (not best or d < off) then
-			best, off = seg, d
-		end
-	end
-	Try(current)
-	for i = 1, min(SYNC_BACK, #segments) do Try(segments[i]) end
-	return best
-end
-
-local function Raise(seg, a, f, delta)
-	a[f] = (a[f] or 0) + delta
-	local list = SYNC_LIST[f]
-	if list then
-		AddSpell(a[list], SYNC_ID, nil, delta)
-	elseif f == "taken" then
-		AddTaken(a, SYNC_ID, SYNC_ID, nil, delta)
-	end
-end
-
-local function MergeTotals(seconds, since, body)
-	local seg = SyncTarget(seconds, since)
-	if not seg then return end
-	local known = Known(seg)
-	local changed = false
-	for entry in body:gmatch("[^;]+") do
-		local short, rest = entry:match("^([^,]+),?(.*)$")
-		local guid = short and byShortGUID[short]
-		if guid then
-			local values, i = {}, 0
-			for v in (rest .. ","):gmatch("([^,]*),") do
-				i = i + 1
-				values[i] = tonumber(v, 36) or 0
-			end
-			local flags = bit.bor(AFFIL_GROUP, TYPE_PLAYER)
-			local a = seg.actors[guid]
-			local k = known[guid]
-			if not k then
-				k = {}
-				known[guid] = k
-			end
-			for j, f in ipairs(SYNC_FIELDS) do
-				local v = values[j] or 0
-				local have = a and a[f] or 0
-				if v > have then
-					local delta = v - have
-					a = a or Actor(seg, guid, OwnerName(guid), flags)
-					Raise(seg, a, f, delta)
-					Raise(overall, Actor(overall, guid, OwnerName(guid), flags), f, delta)
-					changed = true
-				end
-				if v > (k[f] or 0) then k[f] = v end
-			end
-		end
-	end
-	if changed then
-		if seg == current then ShowFight(seg) end
-		Fire("sync")
-	end
-end
-
--- Another user's length of a fight: the longest one counts (a fight in
--- progress here takes it once it ends).
-local function MergeLength(seconds, since, body)
-	local seg = SyncTarget(seconds, since)
-	local len = (tonumber(body, 36) or 0) / 10
-	if not seg or len <= (seg.groupLength or 0) then return end
-	local before = seg.finish and E.Duration(seg)
-	seg.groupLength = len
-	if before then
-		local grown = E.Duration(seg) - before
-		if grown > 0 and countedIn[seg] == overall then overall.duration = overall.duration + grown end
-		if grown > 0 then Fire("sync") end
-	end
-end
-
-local ENEMY_FLAGS = 0x00000a48 -- hostile NPC
-local function MergeEnemies(seconds, since, body)
-	local seg = SyncTarget(seconds, since)
-	if not seg then return end
-	local known = Known(seg)
-	local changed = false
-	for entry in body:gmatch("[^;]+") do
-		local hex, v, name = entry:match("^(%x+),([%w]*),(.*)$")
-		v = v and tonumber(v, 36)
-		if hex and v then
-			local guid = "0x" .. hex
-			local a = seg.actors[guid]
-			if not a or a.enemy then
-				local have = a and a.taken or 0
-				if v > have then
-					local delta = v - have
-					if name == "" then name = nil end
-					a = a or Actor(seg, guid, name, ENEMY_FLAGS)
-					Raise(seg, a, "taken", delta)
-					local o = overall.actors[guid]
-					if not o or o.enemy then Raise(overall, o or Actor(overall, guid, name, ENEMY_FLAGS), "taken", delta) end
-					changed = true
-				end
-				local k = known[guid]
-				if not k then
-					k = {}
-					known[guid] = k
-				end
-				if v > (k.taken or 0) then k.taken = v end
-			end
-		end
-	end
-	if changed then Fire("sync") end
-end
-
-local pendingDeaths = {} -- guid -> { at, text }: deaths of others are sent after a short random wait
-
-SendDeath = function(guid, events)
-	if not SyncOn() or not SyncChannel() or not unitOf[guid] then return end
-	local blow
-	for i = #events, 1, -1 do
-		if not events[i].heal then
-			blow = events[i]
-			break
-		end
-	end
-	local text = table.concat({
-		"D", ShortGUID(guid), tostring(blow and blow.id or 0), tostring(floor(blow and blow.amount or 0)),
-		tostring(floor(blow and blow.overkill or 0)), blow and blow.instakill and "1" or "0",
-		(blow and blow.source or ""):sub(1, 60),
-	}, "\t")
-	-- Your own death is yours to report; someone else's is sent by whoever
-	-- is first, the others drop theirs when it arrives.
-	local wait = guid == playerGUID and 0 or 0.5 + math.random() * 1.5
-	pendingDeaths[guid] = { at = GetTime() + wait, text = text }
-end
-
-local function MergeDeath(short, id, amount, overkill, instakill, source)
-	local guid = byShortGUID[short]
-	if not guid then return end
-	pendingDeaths[guid] = nil
-	local name = OwnerName(guid)
-	if not name then return end
-	id, amount, overkill = tonumber(id) or 0, tonumber(amount) or 0, tonumber(overkill) or 0
-	local events = {}
-	if id ~= 0 or amount > 0 then
-		events[1] = {
-			heal = false, id = id, amount = amount, at = GetTime(), source = source ~= "" and source or nil,
-			overkill = overkill > 0 and overkill or nil, instakill = instakill == "1" or nil,
-		}
-	end
-	AddDeath(guid, name, events, true)
-end
-
-local syncNext
-function E.OnAddonMessage(prefix, text, _, sender)
-	if prefix ~= SYNC_PREFIX or type(text) ~= "string" or not SyncOn() then return end
-	if sender and sender:match("^[^%-]+") == UnitName("player") then return end
-	local kind, a1, rest = text:match("^(%u)\t([^\t]*)\t(.*)$")
-	if kind == "T" or kind == "E" or kind == "L" then
-		local seconds, since = a1:match("^(%w*):(%w*)$")
-		if not seconds then return end
-		seconds, since = tonumber(seconds, 36) or 0, tonumber(since, 36) or 0
-		if kind == "T" then
-			MergeTotals(seconds, since, rest)
-		elseif kind == "E" then
-			MergeEnemies(seconds, since, rest)
-		else
-			MergeLength(seconds, since, rest)
-		end
-	elseif kind == "D" then
-		local id, amount, overkill, instakill, source = rest:match("^([^\t]*)\t([^\t]*)\t([^\t]*)\t([^\t]*)\t(.*)$")
-		if id then MergeDeath(a1, id, amount, overkill, instakill, source) end
-	end
-end
-
--- Called every half second.
-function E.SyncTick()
-	local now = GetTime()
-	for guid, p in pairs(pendingDeaths) do
-		if now >= p.at then
-			pendingDeaths[guid] = nil
-			Queue(p.text, "ALERT")
-		end
-	end
-	if current and syncNext and now >= syncNext and not Sending() then
-		syncNext = now + SYNC_INTERVAL
-		SendTotals(current)
-	end
-	Flush()
-end
-
-E.Listen(function(what)
-	if what == "start" then
-		if current then live[current] = true end
-		-- A little spread so the group's messages do not all go at once.
-		syncNext = GetTime() + SYNC_INTERVAL + math.random() * 2
-	elseif what == "stop" then
-		syncNext = nil
-		local seg = segments[1]
-		if seg and seg == lastStopped and seg.finish == GetTime() then SendTotals(seg) end
-	end
-end)
 
 ---------------------------------------------------------------------------
 -- Fights across a reload or relog: the stored fights and Overall are saved
@@ -1278,7 +853,6 @@ frame:SetScript("OnUpdate", function(_, elapsed)
 	if tick < 0.5 then return end
 	tick = 0
 	E.CheckEnd()
-	E.SyncTick()
 end)
 frame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 frame:RegisterEvent("ADDON_LOADED")
@@ -1296,8 +870,6 @@ frame:RegisterEvent("ENCOUNTER_START")
 frame:RegisterEvent("ENCOUNTER_END")
 frame:RegisterEvent("WORLD_STATE_TIMER_START")
 frame:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
-frame:RegisterEvent("CHAT_MSG_ADDON")
-if RegisterAddonMessagePrefix then RegisterAddonMessagePrefix(SYNC_PREFIX) end
 
 -- The 5.4.8 client's combat log can stall: no events reach addons for
 -- minutes (damage, heals and deaths all go missing) until it is cleared.
@@ -1316,8 +888,6 @@ frame:SetScript("OnEvent", function(_, event, ...)
 	if event == "COMBAT_LOG_EVENT_UNFILTERED" then
 		lastLogAt = GetTime()
 		E.OnCombatLog(...)
-	elseif event == "CHAT_MSG_ADDON" then
-		E.OnAddonMessage(...)
 	elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
 		if ... == "player" and not castAt then castAt = GetTime() end
 	elseif event == "ADDON_LOADED" then
@@ -1356,10 +926,6 @@ frame:SetScript("OnEvent", function(_, event, ...)
 		end
 		if success == 1 and name then tries[name] = nil end
 		encounterName = nil
-		-- The whole group's numbers of the boss fight, right away.
-		if seg and seg.boss and (seg == current or (seg.finish and GetTime() - seg.finish <= SYNC_RECENT)) then
-			SendTotals(seg, true)
-		end
 		E.CheckEnd()
 	elseif event == "WORLD_STATE_TIMER_START" then
 		local _, _, difficulty = GetInstanceInfo()
