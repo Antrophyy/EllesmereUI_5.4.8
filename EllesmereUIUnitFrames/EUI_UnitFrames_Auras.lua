@@ -44,6 +44,7 @@ for _, id in ipairs({
 	143791, 143800, 143840, 143919, 143974, 143990, 144089, 144215, 144236, 144330, 144351, 144358, 144459,
 	144467, 144514, 144774, 144851, 145065, 145171, 145183, 145195, 145218, 146124, 146235, 146589, 146594,
 	146902, 147029, 147207, 147383, 147554,
+	143856, -- Superheated (Siegecrafter Blackfuse lasers)
 	142862, 142863, -- Ancient Barrier, Weak Ancient Barrier (Malkorok)
 	113942, -- Demonic Gateway (used a gateway recently)
 }) do
